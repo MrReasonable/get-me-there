@@ -1980,25 +1980,63 @@ describe('the real recorder dependencies (no launch)', () => {
     d.log.debug({ a: 1 });
     d.log.info({ a: 1 });
     d.log.child({}).warn({ host: 'www.example.test' }, 'navigation refused');
-    stderrLog((l) => lines.push(l)).error({ x: 1 }, 'boom');
     expect(lines.map((l) => JSON.parse(l))).toEqual([
-      { level: 'warn', msg: 'navigation refused', host: 'www.example.test' },
-      { level: 'error', msg: 'boom', x: 1 },
+      { time: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/), level: 'info', a: 1 },
+      {
+        time: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+        level: 'warn',
+        msg: 'navigation refused',
+        host: 'www.example.test',
+      },
     ]);
   });
 });
 
 // why: ruling of 2026-10-18: a refused path is diagnosable without a code change, by CAMOUFOX_LOG_DEBUG=true in worker.env
+const AT_LOG = '2026-11-28T23:06:46.944Z';
 describe('stderrLog debug lines', () => {
   it('prints debug lines only when asked', () => {
     const on: string[] = [];
     const off: string[] = [];
-    stderrLog((l) => on.push(l), true).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
-    stderrLog((l) => off.push(l)).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
+    stderrLog(
+      (l) => on.push(l),
+      true,
+      () => AT_LOG,
+    ).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
+    stderrLog(
+      (l) => off.push(l),
+      false,
+      () => AT_LOG,
+    ).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
     expect(on.map((l) => JSON.parse(l))).toEqual([
-      { level: 'debug', msg: 'navigation refused (path)', path: '/_/OtherUi/x' },
+      { time: AT_LOG, level: 'debug', msg: 'navigation refused (path)', path: '/_/OtherUi/x' },
     ]);
     expect(off).toEqual([]);
+  });
+  // why: 2026-11-28: the worker's log had no times, so a failed run's lines could not be matched to the app's; and its
+  // info lines (one per request, server.ts) were dropped, so a page's answer was never in it
+  it('stamps every line with the time and prints info lines', () => {
+    const lines: string[] = [];
+    const log = stderrLog(
+      (l) => lines.push(l),
+      false,
+      () => AT_LOG,
+    );
+    log.info({ route: 'GET /v1/status' }, 'worker request');
+    log.error({ x: 1 }, 'boom');
+    expect(lines.map((l) => JSON.parse(l))).toEqual([
+      { time: AT_LOG, level: 'info', msg: 'worker request', route: 'GET /v1/status' },
+      { time: AT_LOG, level: 'error', msg: 'boom', x: 1 },
+    ]);
+  });
+  it('a field named time or level cannot replace the stamp', () => {
+    const lines: string[] = [];
+    stderrLog(
+      (l) => lines.push(l),
+      false,
+      () => AT_LOG,
+    ).warn({ time: 'x', level: 'y', msg: 'z' }, 'kept');
+    expect(JSON.parse(lines[0] ?? '')).toEqual({ time: AT_LOG, level: 'warn', msg: 'kept' });
   });
   it('debugLogging reads CAMOUFOX_LOG_DEBUG=true only', () => {
     expect([undefined, '', 'false', '1', 'true'].map((v) => debugLogging({ CAMOUFOX_LOG_DEBUG: v }))).toEqual(

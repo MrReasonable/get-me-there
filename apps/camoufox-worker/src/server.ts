@@ -15,6 +15,7 @@ import {
   pageRequestSchema,
   type Secret,
   WORKER_KEY_HEADER,
+  type WorkerAnswer,
   type WorkerStatus,
 } from '@gmt/core';
 import type { PageResult } from './session.js';
@@ -25,8 +26,8 @@ import type { PageResult } from './session.js';
  * keep-awake lease": `{ seconds }`, 0 releasing; it loads no page) and `GET /v1/status`. It binds
  * 127.0.0.1 only (Docker Desktop forwards host.docker.internal to it). Every request carries `x-gmt-worker-key`, compared in constant time over
  * equal-length buffers; a missing, mismatched or wrong-length key is 401 with no body. Every answer states
- * `x-gmt-google-contacted`. One JSON log line per request: route, status, answer kind, duration; never the key, a
- * cookie or a page name.
+ * `x-gmt-google-contacted`. One JSON log line per request: route, status, answer kind, duration (a browser error adds
+ * its stage and URL-free detail, a not-ready page its elapsed time); never the key or a cookie.
  */
 export const BIND_HOST = '127.0.0.1';
 // why: a request names the search's other chosen airports too (spec §2 "Airport names"), up to eight a side, each name
@@ -105,6 +106,16 @@ export function createWorkerServer(d: ServerDeps): Server {
     const route = `${req.method ?? '?'} ${(req.url ?? '').split('?')[0]}`;
     const done = (status: number, kind: string): void =>
       d.log.info({ route, status, kind, durationMs: d.now() - started }, 'worker request');
+    // why: run 2a90d50b (2026-11-28) lost 165 cells to `browser-error:read` with nothing in this log to say why: a
+    // failed page's line is a warning naming its stage and its detail (URL-free, at most 200 characters, session.ts),
+    // a not-ready page's its elapsed time
+    const answered = (status: number, a: WorkerAnswer): void => {
+      const line = { route, status, kind: a.kind, durationMs: d.now() - started };
+      if (a.kind === 'browser-error')
+        d.log.warn({ ...line, stage: a.stage, detail: a.detail }, 'worker request');
+      else if (a.kind === 'not-ready') d.log.warn({ ...line, elapsedMs: a.elapsedMs }, 'worker request');
+      else d.log.info(line, 'worker request');
+    };
     // why: fix round 1 (arch M8): once the page handler ran, a 500 cannot say Google was not contacted
     let pageCalled = false;
     void (async () => {
@@ -154,7 +165,7 @@ export function createWorkerServer(d: ServerDeps): Server {
       const extra: Record<string, string> =
         result.answer.kind === 'spacing' ? { 'retry-after': String(result.answer.retryAfterSeconds) } : {};
       send(res, status, result.answer, result.googleContacted, extra);
-      done(status, result.answer.kind);
+      answered(status, result.answer);
       if (result.fatal === true) d.onFatal();
     })().catch((e: unknown) => {
       d.log.error({ route, error: e instanceof Error ? e.name : 'unknown' }, 'worker request failed');

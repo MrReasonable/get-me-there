@@ -258,6 +258,35 @@ describe('the worker server (brief §6 table, one it per row)', () => {
     ]);
     expect(JSON.stringify(t.log.lines)).not.toContain(KEY);
   });
+  // why: run 2a90d50b (2026-11-28) lost 165 cells to `browser-error:read` with nothing in the worker's log to say why:
+  // the request line carries the failure's stage and its URL-free detail, and a not-ready page's elapsed time
+  it('a browser-error line names its stage and detail; a not-ready line its elapsed time', async () => {
+    const failed = await start({
+      answer: {
+        kind: 'browser-error',
+        stage: 'read',
+        detail: 'Target page, context or browser has been closed',
+      },
+      googleContacted: true,
+    });
+    await failed.post(BODY);
+    const slow = await start({ answer: { kind: 'not-ready', elapsedMs: 90_000 }, googleContacted: true });
+    await slow.post(BODY);
+    expect([...failed.log.lines, ...slow.log.lines].map((l) => [l.level, l.o])).toEqual([
+      [
+        'warn',
+        {
+          route: 'POST /v1/page',
+          status: 502,
+          kind: 'browser-error',
+          durationMs: 0,
+          stage: 'read',
+          detail: 'Target page, context or browser has been closed',
+        },
+      ],
+      ['warn', { route: 'POST /v1/page', status: 504, kind: 'not-ready', durationMs: 0, elapsedMs: 90_000 }],
+    ]);
+  });
   it('portOf refuses a server that is not listening on TCP', () => {
     const s = createWorkerServer({
       key: new Secret(KEY),
