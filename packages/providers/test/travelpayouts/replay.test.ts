@@ -237,6 +237,8 @@ describe.skipIf(!present)(
         currency: 'GBP',
         vendorLink: `${AVIASALES_BASE}${str(first.link)}`,
         providerObservedAt: searchDay(first.link),
+        returnDateSource: 'vendor',
+        vendorPriceMark: null,
       });
     });
 
