@@ -60,10 +60,20 @@ for (const width of [375, 1280] as const)
         for (const link of await nav.getByRole('link').all())
           tops.add(Math.round((await link.boundingBox())?.y ?? -1));
         expect(tops.size).toBe(1);
-        // fix round 1, important 2: at 375 px the row scrolls, and part of the last link always shows, so a fourth
-        // section is seen to be there
-        expect(await nav.getByRole('list').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-        await expect(nav.getByRole('link').last()).toBeInViewport();
+        // fix round 1, important 2: at 375 px the row scrolls, and part of the first link past its edge always shows,
+        // so the sections beyond it are seen to be there. Which link that is depends on how many sections there are,
+        // so the test finds it rather than naming one
+        const row = nav.getByRole('list');
+        expect(await row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        const rowBox = await row.boundingBox();
+        if (rowBox === null) throw new Error('the section row is on the page');
+        const rowRight = rowBox.x + rowBox.width;
+        const boxes = [];
+        for (const link of await nav.getByRole('link').all()) boxes.push(await link.boundingBox());
+        const cut = boxes.find((box) => box !== null && box.x + box.width > rowRight);
+        if (cut === undefined || cut === null) throw new Error('a link runs past the right edge of the row');
+        // a slice wide enough to see, not a pixel
+        expect(rowRight - cut.x).toBeGreaterThanOrEqual(8);
         expect(navBox.y + navBox.height).toBeLessThanOrEqual(headBox.y);
       } else {
         // a side list beside the section
@@ -119,7 +129,11 @@ for (const width of [375, 1280] as const)
         fullPage: true,
       });
       await link.click();
-      expect(new URL(page.url()).searchParams.get('view')).toBe('providers');
+      // why: Calls and caps is a Settings section now, not its own page
+      await expect(page.getByRole('heading', { level: 2, name: S.section.caps })).toBeVisible();
+      const url = new URL(page.url());
+      expect(url.searchParams.get('view')).toBe('settings');
+      expect(url.searchParams.get('section')).toBe('caps');
     });
 
 test('a key typed and saved is never left in the page: the PUT carries it, the page shows only its last four', async ({

@@ -180,16 +180,21 @@ describe('the Status view: cards (spec §11)', () => {
     expect(card('App')).not.toHaveTextContent('Fix:');
   });
 
-  it('a provider card links to the Providers view', async () => {
+  it('a provider card links to Settings › Calls and caps', async () => {
     serve(report());
     const { user } = renderWithProviders(<StatusView />);
     await screen.findByRole('region', { name: 'Provider, Travelpayouts' });
     const link = within(card('Provider, Travelpayouts')).getByRole('link', {
       name: COPY.statusView.providersLink,
     });
-    expect(link).toHaveAttribute('href', expect.stringContaining('view=providers'));
+    // why: both parts of the destination, so a link to another view's caps section fails
+    const target = new URLSearchParams(link.getAttribute('href')?.split('?')[1] ?? '');
+    expect(target.get('view')).toBe('settings');
+    expect(target.get('section')).toBe('caps');
     await user.click(link);
-    expect(window.location.search).toContain('view=providers');
+    const now = new URLSearchParams(window.location.search);
+    expect(now.get('view')).toBe('settings');
+    expect(now.get('section')).toBe('caps');
     expect(within(card('Schedule')).queryByRole('link')).toBeNull();
   });
 
