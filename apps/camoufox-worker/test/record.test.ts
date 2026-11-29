@@ -1954,6 +1954,9 @@ describe('parseRecordArgs', () => {
   });
 });
 
+// The instant every stderrLog test stamps its lines with.
+const AT_LOG = '2026-11-28T23:06:46.944Z';
+
 describe('the real recorder dependencies (no launch)', () => {
   it('use the system clock, the server path’s poll interval, the prepared entry’s selectors and stderr JSON lines', () => {
     const f = fakeInstall('darwin-arm64');
@@ -1977,13 +1980,19 @@ describe('the real recorder dependencies (no launch)', () => {
       bundleSha256: '8b7680a61818245cf4eb0150edab811d4ed937b6723514569e74c3e7df9685bd',
     });
     expect('env' in d.launchOptions).toBe(false);
-    d.log.debug({ a: 1 });
-    d.log.info({ a: 1 });
-    d.log.child({}).warn({ host: 'www.example.test' }, 'navigation refused');
-    stderrLog((l) => lines.push(l)).error({ x: 1 }, 'boom');
+    // why: CodeRabbit on PR #72: the lines' time is the system clock's, pinned so the exact instant is asserted
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(AT_LOG));
+      d.log.debug({ a: 1 });
+      d.log.info({ a: 1 });
+      d.log.child({}).warn({ host: 'www.example.test' }, 'navigation refused');
+    } finally {
+      vi.useRealTimers();
+    }
     expect(lines.map((l) => JSON.parse(l))).toEqual([
-      { level: 'warn', msg: 'navigation refused', host: 'www.example.test' },
-      { level: 'error', msg: 'boom', x: 1 },
+      { time: AT_LOG, level: 'info', a: 1 },
+      { time: AT_LOG, level: 'warn', msg: 'navigation refused', host: 'www.example.test' },
     ]);
   });
 });
@@ -1993,12 +2002,45 @@ describe('stderrLog debug lines', () => {
   it('prints debug lines only when asked', () => {
     const on: string[] = [];
     const off: string[] = [];
-    stderrLog((l) => on.push(l), true).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
-    stderrLog((l) => off.push(l)).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
+    stderrLog(
+      (l) => on.push(l),
+      true,
+      () => AT_LOG,
+    ).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
+    stderrLog(
+      (l) => off.push(l),
+      false,
+      () => AT_LOG,
+    ).debug({ path: '/_/OtherUi/x' }, 'navigation refused (path)');
     expect(on.map((l) => JSON.parse(l))).toEqual([
-      { level: 'debug', msg: 'navigation refused (path)', path: '/_/OtherUi/x' },
+      { time: AT_LOG, level: 'debug', msg: 'navigation refused (path)', path: '/_/OtherUi/x' },
     ]);
     expect(off).toEqual([]);
+  });
+  // why: 2026-11-28: the worker's log had no times, so a failed run's lines could not be matched to the app's; and its
+  // info lines (one per request, server.ts) were dropped, so a page's answer was never in it
+  it('stamps every line with the time and prints info lines', () => {
+    const lines: string[] = [];
+    const log = stderrLog(
+      (l) => lines.push(l),
+      false,
+      () => AT_LOG,
+    );
+    log.info({ route: 'GET /v1/status' }, 'worker request');
+    log.error({ x: 1 }, 'boom');
+    expect(lines.map((l) => JSON.parse(l))).toEqual([
+      { time: AT_LOG, level: 'info', msg: 'worker request', route: 'GET /v1/status' },
+      { time: AT_LOG, level: 'error', msg: 'boom', x: 1 },
+    ]);
+  });
+  it('a field named time or level cannot replace the stamp', () => {
+    const lines: string[] = [];
+    stderrLog(
+      (l) => lines.push(l),
+      false,
+      () => AT_LOG,
+    ).warn({ time: 'x', level: 'y', msg: 'z' }, 'kept');
+    expect(JSON.parse(lines[0] ?? '')).toEqual({ time: AT_LOG, level: 'warn', msg: 'kept' });
   });
   it('debugLogging reads CAMOUFOX_LOG_DEBUG=true only', () => {
     expect([undefined, '', 'false', '1', 'true'].map((v) => debugLogging({ CAMOUFOX_LOG_DEBUG: v }))).toEqual(

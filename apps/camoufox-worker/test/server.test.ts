@@ -10,7 +10,7 @@ import {
   type WorkerStatus,
 } from '@gmt/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createWorkerServer, MAX_BODY_BYTES, portOf } from '../src/server.js';
+import { createWorkerServer, DETAIL_LOG_CHARS, MAX_BODY_BYTES, portOf } from '../src/server.js';
 import type { PageResult } from '../src/session.js';
 import { memoryLog } from './support/log.js';
 
@@ -257,6 +257,53 @@ describe('the worker server (brief §6 table, one it per row)', () => {
       { route: 'POST /v1/page', status: 401, kind: 'unauthorised', durationMs: 0 },
     ]);
     expect(JSON.stringify(t.log.lines)).not.toContain(KEY);
+  });
+  // why: run 2a90d50b (2026-11-28) lost 165 cells to `browser-error:read` with nothing in the worker's log to say why:
+  // the request line carries the failure's stage and its URL-free detail, and a not-ready page's elapsed time
+  it('a browser-error line is a warning naming its stage and detail', async () => {
+    const t = await start({
+      answer: {
+        kind: 'browser-error',
+        stage: 'read',
+        detail: 'Target page, context or browser has been closed',
+      },
+      googleContacted: true,
+    });
+    await t.post(BODY);
+    expect(t.log.lines.map((l) => [l.level, l.o])).toEqual([
+      [
+        'warn',
+        {
+          route: 'POST /v1/page',
+          status: 502,
+          kind: 'browser-error',
+          durationMs: 0,
+          stage: 'read',
+          detail: 'Target page, context or browser has been closed',
+        },
+      ],
+    ]);
+  });
+  // why: CodeRabbit on PR #72: a cool-down store's detail is prefixed after session.ts's cut, so the log cuts again
+  it('a browser-error line keeps at most DETAIL_LOG_CHARS of the detail', async () => {
+    const t = await start({
+      answer: {
+        kind: 'browser-error',
+        stage: 'read',
+        detail: `cool-down store unreadable: ${'x'.repeat(200)}`,
+      },
+      googleContacted: false,
+    });
+    await t.post(BODY);
+    const logged = t.log.lines.map((l) => ('detail' in l.o ? l.o.detail : null));
+    expect([DETAIL_LOG_CHARS, logged]).toEqual([200, [`cool-down store unreadable: ${'x'.repeat(172)}`]]);
+  });
+  it('a not-ready line is a warning with its elapsed time', async () => {
+    const t = await start({ answer: { kind: 'not-ready', elapsedMs: 90_000 }, googleContacted: true });
+    await t.post(BODY);
+    expect(t.log.lines.map((l) => [l.level, l.o])).toEqual([
+      ['warn', { route: 'POST /v1/page', status: 504, kind: 'not-ready', durationMs: 0, elapsedMs: 90_000 }],
+    ]);
   });
   it('portOf refuses a server that is not listening on TCP', () => {
     const s = createWorkerServer({
