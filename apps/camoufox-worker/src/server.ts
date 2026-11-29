@@ -30,6 +30,8 @@ import type { PageResult } from './session.js';
  * its stage and URL-free detail, a not-ready page its elapsed time); never the key or a cookie.
  */
 export const BIND_HOST = '127.0.0.1';
+/** The most of a browser error's detail one log line keeps. */
+export const DETAIL_LOG_CHARS = 200;
 // why: a request names the search's other chosen airports too (spec §2 "Airport names"), up to eight a side, each name
 // up to 120 characters of up to 3 UTF-8 bytes
 export const MAX_BODY_BYTES = 16_384;
@@ -107,12 +109,15 @@ export function createWorkerServer(d: ServerDeps): Server {
     const done = (status: number, kind: string): void =>
       d.log.info({ route, status, kind, durationMs: d.now() - started }, 'worker request');
     // why: run 2a90d50b (2026-11-28) lost 165 cells to `browser-error:read` with nothing in this log to say why: a
-    // failed page's line is a warning naming its stage and its detail (URL-free, at most 200 characters, session.ts),
-    // a not-ready page's its elapsed time
+    // failed page's line is a warning naming its stage and its detail (URL-free, session.ts; cut to DETAIL_LOG_CHARS
+    // here, since a cool-down store's detail is prefixed after session.ts's own cut), a not-ready page's its elapsed time
     const answered = (status: number, a: WorkerAnswer): void => {
       const line = { route, status, kind: a.kind, durationMs: d.now() - started };
       if (a.kind === 'browser-error')
-        d.log.warn({ ...line, stage: a.stage, detail: a.detail }, 'worker request');
+        d.log.warn(
+          { ...line, stage: a.stage, detail: a.detail.slice(0, DETAIL_LOG_CHARS) },
+          'worker request',
+        );
       else if (a.kind === 'not-ready') d.log.warn({ ...line, elapsedMs: a.elapsedMs }, 'worker request');
       else d.log.info(line, 'worker request');
     };
