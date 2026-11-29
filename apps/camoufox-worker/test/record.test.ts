@@ -1954,6 +1954,9 @@ describe('parseRecordArgs', () => {
   });
 });
 
+// The instant every stderrLog test stamps its lines with.
+const AT_LOG = '2026-11-28T23:06:46.944Z';
+
 describe('the real recorder dependencies (no launch)', () => {
   it('use the system clock, the server path’s poll interval, the prepared entry’s selectors and stderr JSON lines', () => {
     const f = fakeInstall('darwin-arm64');
@@ -1977,23 +1980,24 @@ describe('the real recorder dependencies (no launch)', () => {
       bundleSha256: '8b7680a61818245cf4eb0150edab811d4ed937b6723514569e74c3e7df9685bd',
     });
     expect('env' in d.launchOptions).toBe(false);
-    d.log.debug({ a: 1 });
-    d.log.info({ a: 1 });
-    d.log.child({}).warn({ host: 'www.example.test' }, 'navigation refused');
+    // why: CodeRabbit on PR #72: the lines' time is the system clock's, pinned so the exact instant is asserted
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(AT_LOG));
+      d.log.debug({ a: 1 });
+      d.log.info({ a: 1 });
+      d.log.child({}).warn({ host: 'www.example.test' }, 'navigation refused');
+    } finally {
+      vi.useRealTimers();
+    }
     expect(lines.map((l) => JSON.parse(l))).toEqual([
-      { time: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/), level: 'info', a: 1 },
-      {
-        time: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
-        level: 'warn',
-        msg: 'navigation refused',
-        host: 'www.example.test',
-      },
+      { time: AT_LOG, level: 'info', a: 1 },
+      { time: AT_LOG, level: 'warn', msg: 'navigation refused', host: 'www.example.test' },
     ]);
   });
 });
 
 // why: ruling of 2026-10-18: a refused path is diagnosable without a code change, by CAMOUFOX_LOG_DEBUG=true in worker.env
-const AT_LOG = '2026-11-28T23:06:46.944Z';
 describe('stderrLog debug lines', () => {
   it('prints debug lines only when asked', () => {
     const on: string[] = [];
